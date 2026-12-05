@@ -24,11 +24,21 @@ namespace Afterburners
         public static readonly Vector3 RightOffset = new Vector3(0.0f, -0f, 0.0f);
 
         /// <summary>
-        /// Spawn names (model names) of vehicles with afterburner support.
+        /// Always get afterburners (model/spawn names), even if the automatic check below says no.
         /// </summary>
         public readonly string[] Vehicles = new string[] {
-            "lazer", "darkstar", "j20", "su57", "f22a", "bcps"   // spawn names: edit to match vehicles.meta
+            "lazer", "darkstar", "j20", "su57", "f22a", "bcps"
         };
+
+        /// <summary>
+        /// Never get afterburners from this script (model/spawn names), e.g. jets that already have their own flame.
+        /// </summary>
+        public readonly string[] Excluded = new string[] {
+            "f35a"
+        };
+
+        // Every other plane is checked automatically: it gets afterburners when it has
+        // both "exhaust" and "exhaust_2" bones.
 
 #endregion
 
@@ -37,12 +47,44 @@ namespace Afterburners
         /// </summary>
         private PlayerVehicle mainVehicle;
 
+        private readonly System.Collections.Generic.HashSet<int> includeHashes = new System.Collections.Generic.HashSet<int>();
+        private readonly System.Collections.Generic.HashSet<int> excludeHashes = new System.Collections.Generic.HashSet<int>();
+        private int lastCheckedHandle = -1;
+        private bool lastCheckedResult = false;
+
         /// <summary>
         /// Initialize the script
         /// </summary>
         public Afterburners()
         {
+            foreach (var name in Vehicles) includeHashes.Add(Game.GenerateHash(name.ToLower()));
+            foreach (var name in Excluded) excludeHashes.Add(Game.GenerateHash(name.ToLower()));
             Tick += OnTick;
+        }
+
+        /// <summary>
+        /// Decide if this vehicle should get afterburners.
+        /// </summary>
+        private bool ShouldHaveAfterburner(Vehicle veh)
+        {
+            if (veh.Handle == lastCheckedHandle)
+                return lastCheckedResult;
+
+            int hash = veh.Model.Hash;
+            bool result;
+            if (excludeHashes.Contains(hash))
+                result = false;
+            else if (includeHashes.Contains(hash))
+                result = true;
+            else if (!Function.Call<bool>(Hash.IS_THIS_MODEL_A_PLANE, hash))
+                result = false;
+            else
+                result = Function.Call<int>(Hash.GET_ENTITY_BONE_INDEX_BY_NAME, veh, "exhaust") != -1
+                      && Function.Call<int>(Hash.GET_ENTITY_BONE_INDEX_BY_NAME, veh, "exhaust_2") != -1;
+
+            lastCheckedHandle = veh.Handle;
+            lastCheckedResult = result;
+            return result;
         }
 
         /// <summary>
@@ -58,27 +100,31 @@ namespace Afterburners
                 mainVehicle = default(PlayerVehicle);
             }
 
+            if (!player.IsInVehicle())
+                lastCheckedHandle = -1;
+
             if (player.IsInVehicle())
             {
-                if (mainVehicle != null && player.CurrentVehicle.IsDriveable)
+                Vehicle veh = player.CurrentVehicle;
+                if (veh == null || !veh.Exists())
+                    return;
+
+                if (mainVehicle != null && veh.IsDriveable)
                     mainVehicle.Update();
 
-                int modelHash = player.CurrentVehicle.Model.Hash;
-                foreach (var name in Vehicles)
+                if ((mainVehicle == null || mainVehicle.Handle != veh.Handle) && ShouldHaveAfterburner(veh))
                 {
-                    if (modelHash == Game.GenerateHash(name) && (mainVehicle == null || mainVehicle.Handle != player.CurrentVehicle.Handle))
-                    {
-                        mainVehicle = new PlayerVehicle(player.CurrentVehicle);
-                        mainVehicle.InitializeAfterburner();
-                    }
+                    mainVehicle = new PlayerVehicle(veh);
+                    mainVehicle.InitializeAfterburner();
                 }
-            }   
+            }
         }
     }
 
     public class PlayerVehicle
     {
         private readonly Vehicle _vehicle;
+        private float _throttle = 0f;
         private LoopedPTFX afterburnerL = new LoopedPTFX("core", "veh_exhaust_afterburner");
         private LoopedPTFX afterburnerR = new LoopedPTFX("core", "veh_exhaust_afterburner");
 
@@ -122,8 +168,19 @@ namespace Afterburners
         /// </summary>
         public void Update()
         {
-            Function.Call(Hash.SET_PARTICLE_FX_LOOPED_EVOLUTION, afterburnerL.Handle, "throttle", _vehicle.Acceleration, 0);
-            Function.Call(Hash.SET_PARTICLE_FX_LOOPED_EVOLUTION, afterburnerR.Handle, "throttle", _vehicle.Acceleration, 0);
+            // Vehicle.Acceleration reads game memory, which is not available on the iOS port,
+            // so read the plane throttle input (control 87) through natives instead.
+            float input = Math.Max(
+                Function.Call<float>(Hash.GET_CONTROL_NORMAL, 0, 87),
+                Function.Call<float>(Hash.GET_DISABLED_CONTROL_NORMAL, 0, 87));
+            if (input < 0f) input = 0f;
+            if (input > 1f) input = 1f;
+
+            // smooth the value so the flame grows and fades instead of flickering
+            _throttle += (input - _throttle) * 0.2f;
+
+            Function.Call(Hash.SET_PARTICLE_FX_LOOPED_EVOLUTION, afterburnerL.Handle, "throttle", _throttle, 0);
+            Function.Call(Hash.SET_PARTICLE_FX_LOOPED_EVOLUTION, afterburnerR.Handle, "throttle", _throttle, 0);
         }
     }
 
