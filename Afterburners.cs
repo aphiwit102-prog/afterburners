@@ -14,28 +14,6 @@ namespace Afterburners
         public static readonly float Scale = 1.0f;
 
         /// <summary>
-        /// Scale of the rocket style flame (style 2).
-        /// </summary>
-        public static readonly float RocketScale = 1.0f;
-
-        /// <summary>
-        /// Default flame style: 1 = normal afterburner (blue/purple), 2 = rocket boost flame (Voltic rocket).
-        /// </summary>
-        public static readonly int DefaultStyle = 1;
-
-        /// <summary>
-        /// Model/spawn names that always use style 1 (overrides DefaultStyle).
-        /// </summary>
-        public readonly string[] Style1Vehicles = new string[] {
-        };
-
-        /// <summary>
-        /// Model/spawn names that always use style 2 (overrides DefaultStyle).
-        /// </summary>
-        public readonly string[] Style2Vehicles = new string[] {
-        };
-
-        /// <summary>
         /// Left afterburner relative offset.
         /// </summary>
         public static readonly Vector3 LeftOffset = new Vector3(-0.0f, -0f, 0.0f);
@@ -49,14 +27,14 @@ namespace Afterburners
         /// Always get afterburners (model/spawn names), even if the automatic check below says no.
         /// </summary>
         public readonly string[] Vehicles = new string[] {
-            "lazer", "darkstar", "j20", "su57", "f22a", "bcps"
+            "lazer", "darkstar", "j20", "su57", "f22a"
         };
 
         /// <summary>
         /// Never get afterburners from this script (model/spawn names), e.g. jets that already have their own flame.
         /// </summary>
         public readonly string[] Excluded = new string[] {
-            "f35a"
+            "f35a", "bcps"
         };
 
         // Every other plane is checked automatically: it gets afterburners when it has
@@ -72,8 +50,6 @@ namespace Afterburners
 
         private readonly System.Collections.Generic.HashSet<int> includeHashes = new System.Collections.Generic.HashSet<int>();
         private readonly System.Collections.Generic.HashSet<int> excludeHashes = new System.Collections.Generic.HashSet<int>();
-        private readonly System.Collections.Generic.HashSet<int> style1Hashes = new System.Collections.Generic.HashSet<int>();
-        private readonly System.Collections.Generic.HashSet<int> style2Hashes = new System.Collections.Generic.HashSet<int>();
         private int lastCheckedHandle = -1;
         private bool lastCheckedResult = false;
 
@@ -84,19 +60,7 @@ namespace Afterburners
         {
             foreach (var name in Vehicles) includeHashes.Add(Game.GenerateHash(name.ToLower()));
             foreach (var name in Excluded) excludeHashes.Add(Game.GenerateHash(name.ToLower()));
-            foreach (var name in Style1Vehicles) style1Hashes.Add(Game.GenerateHash(name.ToLower()));
-            foreach (var name in Style2Vehicles) style2Hashes.Add(Game.GenerateHash(name.ToLower()));
             Tick += OnTick;
-        }
-
-        /// <summary>
-        /// Flame style for a vehicle model: 1 = afterburner, 2 = rocket boost.
-        /// </summary>
-        private int StyleFor(int modelHash)
-        {
-            if (style1Hashes.Contains(modelHash)) return 1;
-            if (style2Hashes.Contains(modelHash)) return 2;
-            return DefaultStyle == 2 ? 2 : 1;
         }
 
         /// <summary>
@@ -151,7 +115,7 @@ namespace Afterburners
 
                 if ((mainVehicle == null || mainVehicle.Handle != veh.Handle) && ShouldHaveAfterburner(veh))
                 {
-                    mainVehicle = new PlayerVehicle(veh, StyleFor(veh.Model.Hash));
+                    mainVehicle = new PlayerVehicle(veh);
                     mainVehicle.InitializeAfterburner();
                 }
             }
@@ -163,7 +127,6 @@ namespace Afterburners
         private static readonly string[] ExhaustBones = new string[] { "exhaust", "exhaust_2", "exhaust_3", "exhaust_4" };
 
         private readonly Vehicle _vehicle;
-        private readonly int _style;
         private float _throttle = 0f;
         private readonly System.Collections.Generic.List<LoopedPTFX> _fx = new System.Collections.Generic.List<LoopedPTFX>();
 
@@ -174,11 +137,9 @@ namespace Afterburners
         /// Initialize the class
         /// </summary>
         /// <param name="vehicle"></param>
-        /// <param name="style">1 = afterburner, 2 = rocket boost</param>
-        public PlayerVehicle(Vehicle vehicle, int style)
+        public PlayerVehicle(Vehicle vehicle)
         {
             _vehicle = vehicle;
-            _style = style;
         }
 
         /// <summary>
@@ -186,9 +147,8 @@ namespace Afterburners
         /// </summary>
         public void InitializeAfterburner()
         {
-            string asset = _style == 2 ? "veh_impexp_rocket" : "core";
-            string fxName = _style == 2 ? "veh_rocket_boost" : "veh_exhaust_afterburner";
-            float scale = _style == 2 ? Afterburners.RocketScale : Afterburners.Scale;
+            if (!LoopedPTFX.TryLoadAsset("core"))
+                return;
 
             for (int i = 0; i < ExhaustBones.Length; i++)
             {
@@ -196,14 +156,13 @@ namespace Afterburners
                 if (bone == -1)
                     continue;
 
-                var fx = new LoopedPTFX(asset, fxName);
-                if (!fx.IsLoaded)
-                    fx.Load();
-
+                var fx = new LoopedPTFX("core", "veh_exhaust_afterburner");
                 Vector3 offset = (i % 2 == 0) ? Afterburners.LeftOffset : Afterburners.RightOffset;
-                fx.Start(_vehicle, scale, offset, Vector3.Zero, (Bone)bone);
-                Function.Call((Hash)0xDCB194B85EF7B541, fx.Handle, 3000.0f);
+                fx.Start(_vehicle, Afterburners.Scale, offset, Vector3.Zero, (Bone)bone);
                 _fx.Add(fx);
+
+                if (fx.Exists)
+                    Function.Call((Hash)0xDCB194B85EF7B541, fx.Handle, 3000.0f);
             }
         }
 
@@ -233,9 +192,8 @@ namespace Afterburners
             // smooth the value so the flame grows and fades instead of flickering
             _throttle += (input - _throttle) * 0.2f;
 
-            string evolution = _style == 2 ? "boost" : "throttle";
             foreach (var fx in _fx)
-                Function.Call(Hash.SET_PARTICLE_FX_LOOPED_EVOLUTION, fx.Handle, evolution, _throttle, 0);
+                Function.Call(Hash.SET_PARTICLE_FX_LOOPED_EVOLUTION, fx.Handle, "throttle", _throttle, 0);
         }
     }
 
@@ -265,6 +223,22 @@ namespace Afterburners
             this.Handle = -1;
             this.AssetName = assetName;
             this.FXName = fxName;
+        }
+
+        /// <summary>
+        /// Request a particle FX asset and wait a short time for it. Returns false if it never loads.
+        /// </summary>
+        public static bool TryLoadAsset(string assetName)
+        {
+            if (Function.Call<bool>(Hash.HAS_NAMED_PTFX_ASSET_LOADED, assetName))
+                return true;
+
+            Function.Call(Hash.REQUEST_NAMED_PTFX_ASSET, assetName);
+            int tries = 0;
+            while (!Function.Call<bool>(Hash.HAS_NAMED_PTFX_ASSET_LOADED, assetName) && tries++ < 300)
+                Script.Wait(0);
+
+            return Function.Call<bool>(Hash.HAS_NAMED_PTFX_ASSET_LOADED, assetName);
         }
 
         /// <summary>
